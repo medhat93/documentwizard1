@@ -2,7 +2,6 @@ import { useState, useRef, useCallback, useEffect, DragEvent } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Upload,
-  FilePlus,
   HardDrive,
   LayoutGrid,
   FileStack,
@@ -12,13 +11,23 @@ import {
   FolderOpen,
   FileText,
   Sparkles,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { toast } from "@/hooks/use-toast";
 import {
   libraryTemplates,
   userTemplates,
@@ -33,6 +42,30 @@ import DocumentQueuePanel from "@/components/DocumentQueuePanel";
 import DragDropOverlay from "@/components/DragDropOverlay";
 import ScrollableCategoryFilter from "@/components/ScrollableCategoryFilter";
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const AI_SUGGESTIONS = [
+  "Sales proposal for SaaS product",
+  "Mutual NDA for partnership",
+  "Freelance service contract",
+];
+
+function deriveAIDocName(prompt: string): string {
+  const lower = prompt.toLowerCase();
+  if (lower.includes("nda") || lower.includes("non-disclosure")) return "AI: Non-Disclosure Agreement";
+  if (lower.includes("proposal")) return "AI: Sales Proposal";
+  if (lower.includes("contract") || lower.includes("service")) return "AI: Service Contract";
+  if (lower.includes("invoice")) return "AI: Invoice";
+  if (lower.includes("partnership")) return "AI: Partnership Agreement";
+  return "AI: Generated Document";
+}
+
+// ---------------------------------------------------------------------------
+// Quick Actions
+// ---------------------------------------------------------------------------
+
 const quickActions = [
   {
     title: "Upload Document",
@@ -43,10 +76,10 @@ const quickActions = [
     sub: "or drag & drop anywhere",
   },
   {
-    title: "Start from Blank",
-    description: "Open empty document editor",
-    icon: FilePlus,
-    accent: "bg-blue-500/10 text-blue-600",
+    title: "Start with AI",
+    description: "Describe your document and AI will draft it",
+    icon: Sparkles,
+    accent: "bg-gradient-to-br from-violet-500/10 to-blue-500/10 text-violet-600",
   },
   {
     title: "Import from Drive",
@@ -62,14 +95,22 @@ const quickActions = [
   },
 ];
 
-const recentTemplates = [
-  { ...libraryTemplates[0], isRecent: true },
-  { ...userTemplates[0], isRecent: true },
-  { ...libraryTemplates[1], isRecent: true },
-  { ...userTemplates[4], isRecent: true },
-  { ...libraryTemplates[2], isRecent: true },
-  { ...libraryTemplates[3], isRecent: true },
+// ---------------------------------------------------------------------------
+// Recent templates (mix of library + user)
+// ---------------------------------------------------------------------------
+
+const recentTemplates: Template[] = [
+  libraryTemplates[0],
+  userTemplates[0],
+  libraryTemplates[1],
+  userTemplates[4],
+  libraryTemplates[2],
+  libraryTemplates[3],
 ];
+
+// ---------------------------------------------------------------------------
+// Main Component
+// ---------------------------------------------------------------------------
 
 const CreateDocument = () => {
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
@@ -87,9 +128,18 @@ const CreateDocument = () => {
   const [libSearchQuery, setLibSearchQuery] = useState("");
   const [libCategory, setLibCategory] = useState("All");
 
+  // AI dialog state
+  const [aiDialogOpen, setAiDialogOpen] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiGenerating, setAiGenerating] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const templateSectionRef = useRef<HTMLDivElement>(null);
   const dragCounter = useRef(0);
+
+  // -------------------------------------------------------------------------
+  // File upload helpers
+  // -------------------------------------------------------------------------
 
   const addFiles = useCallback((files: FileList | File[]) => {
     const fileArray = Array.from(files);
@@ -109,7 +159,7 @@ const CreateDocument = () => {
 
   // Upload simulation
   useEffect(() => {
-    const uploading = documents.filter((d) => d.status === "uploading");
+    const uploading = documents.filter((d) => d.status === "uploading" && !d.isTemplate && !d.isAI);
     if (uploading.length === 0) return;
 
     const intervals: ReturnType<typeof setTimeout>[] = [];
@@ -134,7 +184,11 @@ const CreateDocument = () => {
     });
 
     return () => intervals.forEach(clearInterval);
-  }, [documents.filter((d) => d.status === "uploading").length]);
+  }, [documents.filter((d) => d.status === "uploading" && !d.isTemplate && !d.isAI).length]);
+
+  // -------------------------------------------------------------------------
+  // Drag & drop handlers
+  // -------------------------------------------------------------------------
 
   const handleDragEnter = (e: DragEvent) => {
     e.preventDefault();
@@ -154,15 +208,77 @@ const CreateDocument = () => {
     if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
   };
 
+  // -------------------------------------------------------------------------
+  // Quick action handler
+  // -------------------------------------------------------------------------
+
   const handleQuickAction = (index: number) => {
     if (index === 0) fileInputRef.current?.click();
+    if (index === 1) setAiDialogOpen(true);
     if (index === 3) {
       templateSectionRef.current?.scrollIntoView({ behavior: "smooth" });
       setActiveTab("library");
     }
   };
 
-  // Filtered templates
+  // -------------------------------------------------------------------------
+  // AI generation handler
+  // -------------------------------------------------------------------------
+
+  const handleAIGenerate = async () => {
+    if (!aiPrompt.trim()) return;
+    setAiGenerating(true);
+    await new Promise((r) => setTimeout(r, 2000));
+
+    const docName = deriveAIDocName(aiPrompt);
+    const aiDoc: UploadedDocument = {
+      id: crypto.randomUUID(),
+      name: docName,
+      type: "application/ai",
+      progress: 100,
+      status: "complete",
+      isAI: true,
+    };
+    setDocuments((prev) => [...prev, aiDoc]);
+    setIsPanelOpen(true);
+
+    toast({
+      title: "AI document created",
+      description: `"${docName}" has been added to your queue.`,
+    });
+
+    setAiGenerating(false);
+    setAiDialogOpen(false);
+    setAiPrompt("");
+  };
+
+  // -------------------------------------------------------------------------
+  // Template "Use" handler
+  // -------------------------------------------------------------------------
+
+  const handleUseTemplate = useCallback((template: Template) => {
+    const queued: UploadedDocument = {
+      id: crypto.randomUUID(),
+      name: template.name,
+      type: "template",
+      progress: 100,
+      status: "complete",
+      isTemplate: true,
+      isUserTemplate: template.source === "user",
+      gradient: template.gradient,
+    };
+    setDocuments((prev) => [...prev, queued]);
+    setIsPanelOpen(true);
+    toast({
+      title: "Template added to queue",
+      description: `"${template.name}" is ready in your document queue.`,
+    });
+  }, []);
+
+  // -------------------------------------------------------------------------
+  // Filtered template lists
+  // -------------------------------------------------------------------------
+
   const filteredMyTemplates = userTemplates.filter((t) => {
     const matchCat = myCategory === "All" || t.category === myCategory;
     const matchSearch =
@@ -186,6 +302,10 @@ const CreateDocument = () => {
     setPreviewOpen(true);
   };
 
+  // -------------------------------------------------------------------------
+  // Render
+  // -------------------------------------------------------------------------
+
   return (
     <div
       className="h-screen flex flex-col"
@@ -194,7 +314,7 @@ const CreateDocument = () => {
       onDragOver={handleDragOver}
       onDrop={handleDrop}
     >
-      {/* Header */}
+      {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header className="h-16 border-b bg-background flex items-center justify-between px-6 flex-shrink-0">
         <nav className="flex items-center gap-1.5 text-sm">
           <span className="text-muted-foreground">Documents</span>
@@ -217,12 +337,13 @@ const CreateDocument = () => {
         </Button>
       </header>
 
-      {/* Main body */}
+      {/* ── Main body ──────────────────────────────────────────────────────── */}
       <div className="flex flex-1 overflow-hidden">
         {/* Main content */}
         <main className="flex-1 overflow-y-auto p-8 scrollbar-thin">
           <div className={`mx-auto transition-all ${isPanelOpen ? "max-w-4xl" : "max-w-5xl"}`}>
-            {/* Quick Actions */}
+
+            {/* Quick Actions ───────────────────────────────────────────────── */}
             <section>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {quickActions.map((action, i) => (
@@ -246,14 +367,16 @@ const CreateDocument = () => {
               </div>
             </section>
 
-            {/* Recent Templates */}
+            {/* Recent Templates ────────────────────────────────────────────── */}
             <section className="mt-10">
               <div className="flex justify-between items-center">
                 <h3 className="text-lg font-semibold">Recent Templates</h3>
                 <Button
                   variant="link"
                   className="text-sm"
-                  onClick={() => templateSectionRef.current?.scrollIntoView({ behavior: "smooth" })}
+                  onClick={() =>
+                    templateSectionRef.current?.scrollIntoView({ behavior: "smooth" })
+                  }
                 >
                   View All <ArrowRight className="h-3.5 w-3.5 ml-1" />
                 </Button>
@@ -266,7 +389,7 @@ const CreateDocument = () => {
                         template={template}
                         showSourceBadge
                         onPreview={openPreview}
-                        onUse={() => {}}
+                        onUse={handleUseTemplate}
                       />
                     </div>
                   ))}
@@ -275,7 +398,7 @@ const CreateDocument = () => {
               </ScrollArea>
             </section>
 
-            {/* Tabbed Template Section */}
+            {/* Tabbed Template Section ─────────────────────────────────────── */}
             <section className="mt-10" ref={templateSectionRef}>
               <Tabs value={activeTab} onValueChange={setActiveTab}>
                 <TabsList className="bg-transparent border-b w-full justify-start rounded-none h-auto p-0 gap-0">
@@ -297,7 +420,7 @@ const CreateDocument = () => {
                   </TabsTrigger>
                 </TabsList>
 
-                {/* My Templates Tab */}
+                {/* My Templates ──────────────────────────────────────────── */}
                 <TabsContent value="my-templates" className="mt-4">
                   <div className="relative max-w-md">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -324,14 +447,16 @@ const CreateDocument = () => {
                           template={template}
                           tall
                           onPreview={openPreview}
-                          onUse={() => {}}
+                          onUse={handleUseTemplate}
                         />
                       ))}
                     </div>
                   ) : (
                     <div className="mt-16 flex flex-col items-center text-center">
                       <FileText className="h-12 w-12 text-muted-foreground/30" />
-                      <p className="text-sm font-medium text-muted-foreground mt-4">No templates yet</p>
+                      <p className="text-sm font-medium text-muted-foreground mt-4">
+                        No templates yet
+                      </p>
                       <p className="text-xs text-muted-foreground mt-1">
                         Save a document as a template to reuse it later
                       </p>
@@ -347,7 +472,7 @@ const CreateDocument = () => {
                   )}
                 </TabsContent>
 
-                {/* Template Library Tab */}
+                {/* Template Library ──────────────────────────────────────── */}
                 <TabsContent value="library" className="mt-4">
                   <div className="relative max-w-md">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -373,7 +498,7 @@ const CreateDocument = () => {
                         template={template}
                         tall
                         onPreview={openPreview}
-                        onUse={() => {}}
+                        onUse={handleUseTemplate}
                       />
                     ))}
                     {filteredLibTemplates.length === 0 && (
@@ -388,7 +513,7 @@ const CreateDocument = () => {
           </div>
         </main>
 
-        {/* Right Panel */}
+        {/* Right Panel ──────────────────────────────────────────────────────── */}
         <AnimatePresence>
           {isPanelOpen && (
             <motion.div
@@ -408,7 +533,7 @@ const CreateDocument = () => {
         </AnimatePresence>
       </div>
 
-      {/* Hidden file input */}
+      {/* Hidden file input ──────────────────────────────────────────────────── */}
       <input
         ref={fileInputRef}
         type="file"
@@ -421,16 +546,91 @@ const CreateDocument = () => {
         }}
       />
 
-      {/* Drag & Drop Overlay */}
+      {/* Drag & Drop Overlay ────────────────────────────────────────────────── */}
       <AnimatePresence>{isDragActive && <DragDropOverlay />}</AnimatePresence>
 
-      {/* Template Preview */}
+      {/* Template Preview ───────────────────────────────────────────────────── */}
       <TemplatePreviewDialog
         template={previewTemplate}
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        onUse={() => {}}
+        onUse={handleUseTemplate}
       />
+
+      {/* ── AI Dialog ────────────────────────────────────────────────────────── */}
+      <Dialog
+        open={aiDialogOpen}
+        onOpenChange={(o) => {
+          if (!aiGenerating) {
+            setAiDialogOpen(o);
+            if (!o) setAiPrompt("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-violet-500" />
+              Describe your document
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <Textarea
+              placeholder="e.g. Draft a non-disclosure agreement between two companies for a software development partnership..."
+              className="min-h-[150px] resize-none"
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              disabled={aiGenerating}
+            />
+
+            {/* Suggestion chips */}
+            <div className="flex flex-wrap gap-2">
+              {AI_SUGGESTIONS.map((s) => (
+                <Button
+                  key={s}
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full text-xs h-7"
+                  onClick={() => setAiPrompt(s)}
+                  disabled={aiGenerating}
+                >
+                  {s}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setAiDialogOpen(false);
+                setAiPrompt("");
+              }}
+              disabled={aiGenerating}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleAIGenerate}
+              disabled={!aiPrompt.trim() || aiGenerating}
+            >
+              {aiGenerating ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4 mr-1.5" />
+                  Generate Document
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
