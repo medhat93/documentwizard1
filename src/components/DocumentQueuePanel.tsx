@@ -18,8 +18,6 @@ import {
 import {
   X,
   Plus,
-  ArrowRight,
-  Upload,
   UploadCloud,
   Eye,
   Trash2,
@@ -29,6 +27,7 @@ import {
   CheckCircle2,
   PenLine,
   FileSignature,
+  Sparkles,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -69,6 +68,51 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function QueueItemThumbnail({ doc }: { doc: UploadedDocument }) {
+  // Template item: gradient or muted thumbnail
+  if (doc.isTemplate) {
+    if (doc.isUserTemplate || !doc.gradient) {
+      return (
+        <div className="h-10 w-10 rounded flex-shrink-0 bg-muted flex items-center justify-center">
+          <FileText className="h-5 w-5 text-muted-foreground" />
+        </div>
+      );
+    }
+    return (
+      <div className={`h-10 w-10 rounded flex-shrink-0 bg-gradient-to-br ${doc.gradient} flex items-center justify-center`}>
+        <FileText className="h-4 w-4 text-white/90" />
+      </div>
+    );
+  }
+
+  // AI item
+  if (doc.isAI) {
+    return (
+      <div className="h-10 w-10 rounded flex-shrink-0 bg-gradient-to-br from-violet-500 to-blue-500 flex items-center justify-center">
+        <Sparkles className="h-4 w-4 text-white" />
+      </div>
+    );
+  }
+
+  // Uploading: skeleton
+  if (doc.status === "uploading") {
+    return <Skeleton className="h-10 w-10 rounded flex-shrink-0" />;
+  }
+
+  // Uploaded file
+  const fileStyle = getFileIcon(doc.type);
+  const FileIcon = fileStyle.icon;
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.5 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className={`h-10 w-10 rounded flex items-center justify-center flex-shrink-0 ${fileStyle.bg}`}
+    >
+      <FileIcon className={`h-5 w-5 ${fileStyle.color}`} />
+    </motion.div>
+  );
+}
+
 function SortableDocItem({
   doc,
   onRemove,
@@ -78,8 +122,14 @@ function SortableDocItem({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: doc.id });
   const style = { transform: CSS.Transform.toString(transform), transition };
-  const fileStyle = getFileIcon(doc.type);
-  const FileIcon = fileStyle.icon;
+
+  const sublabel = doc.isTemplate
+    ? "Template"
+    : doc.isAI
+    ? "AI Generated"
+    : doc.status === "uploading"
+    ? "Uploading..."
+    : `${doc.size ? formatSize(doc.size) : ""} · ${doc.pageCount} pages`;
 
   return (
     <Card ref={setNodeRef} style={style} className="p-3 group">
@@ -88,30 +138,22 @@ function SortableDocItem({
           <GripVertical className="h-4 w-4" />
         </div>
 
-        {doc.status === "uploading" ? (
-          <Skeleton className="h-10 w-10 rounded flex-shrink-0" />
-        ) : (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.5 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className={`h-10 w-10 rounded flex items-center justify-center flex-shrink-0 ${fileStyle.bg}`}
-          >
-            <FileIcon className={`h-5 w-5 ${fileStyle.color}`} />
-          </motion.div>
-        )}
+        <QueueItemThumbnail doc={doc} />
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <p className="text-sm font-medium truncate">{doc.name}</p>
             {doc.status === "complete" && (
-              <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 400 }}>
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 400 }}
+              >
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 flex-shrink-0" />
               </motion.div>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">
-            {doc.status === "uploading" ? "Uploading..." : `${formatSize(doc.size)} · ${doc.pageCount} pages`}
-          </p>
+          <p className="text-xs text-muted-foreground">{sublabel}</p>
         </div>
 
         <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -126,7 +168,7 @@ function SortableDocItem({
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Remove document?</AlertDialogTitle>
+                <AlertDialogTitle>Remove from queue?</AlertDialogTitle>
                 <AlertDialogDescription>
                   "{doc.name}" will be removed from the queue.
                 </AlertDialogDescription>
@@ -141,14 +183,16 @@ function SortableDocItem({
       </div>
 
       <AnimatePresence>
-        {doc.status === "uploading" && (
+        {doc.status === "uploading" && !doc.isTemplate && !doc.isAI && (
           <motion.div
             className="mt-2 ml-7"
             initial={{ opacity: 1 }}
             exit={{ opacity: 0 }}
           >
             <Progress value={doc.progress} className="h-1.5" />
-            <p className="text-xs text-muted-foreground text-right mt-0.5">{Math.min(doc.progress, 100)}%</p>
+            <p className="text-xs text-muted-foreground text-right mt-0.5">
+              {Math.min(doc.progress, 100)}%
+            </p>
           </motion.div>
         )}
       </AnimatePresence>
@@ -156,15 +200,21 @@ function SortableDocItem({
   );
 }
 
-const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: DocumentQueuePanelProps) => {
+const DocumentQueuePanel = ({
+  documents,
+  setDocuments,
+  onClose,
+  onAddFiles,
+}: DocumentQueuePanelProps) => {
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
   const isEmpty = documents.length === 0;
-  const completedCount = documents.filter((d) => d.status === "complete").length;
-  const allComplete = documents.length > 0 && completedCount === documents.length;
+  const allComplete =
+    documents.length > 0 &&
+    documents.every((d) => d.status === "complete");
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -181,15 +231,23 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
     setDocuments((prev) => prev.filter((d) => d.id !== id));
   }
 
+  const count = documents.length;
+  const editLabel =
+    count === 0
+      ? "Edit"
+      : count === 1
+      ? "Edit Document"
+      : `Edit ${count} Documents`;
+
   return (
     <div className="w-[400px] h-[calc(100vh-4rem)] flex flex-col border-l bg-background">
       {/* Header */}
       <div className="h-14 px-4 flex items-center justify-between border-b flex-shrink-0">
         <div className="flex items-center gap-2">
           <span className="font-semibold">Document Queue</span>
-          {documents.length > 0 && (
+          {count > 0 && (
             <Badge className="rounded-full h-5 min-w-[20px] flex items-center justify-center text-xs">
-              {documents.length}
+              {count}
             </Badge>
           )}
         </div>
@@ -204,13 +262,24 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
           <div className="flex flex-col items-center justify-center h-full text-center">
             <div className="border-2 border-dashed border-muted-foreground/20 rounded-xl p-8 flex flex-col items-center w-full">
               <UploadCloud className="h-10 w-10 text-muted-foreground/40" />
-              <p className="text-sm font-medium text-muted-foreground mt-3">Add documents to get started</p>
-              <p className="text-xs text-muted-foreground mt-1">Upload files, use templates, or start with AI</p>
+              <p className="text-sm font-medium text-muted-foreground mt-3">
+                Add documents to get started
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Upload files, use templates, or start with AI
+              </p>
             </div>
           </div>
         ) : (
-          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-            <SortableContext items={documents.map((d) => d.id)} strategy={verticalListSortingStrategy}>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={handleDragEnd}
+          >
+            <SortableContext
+              items={documents.map((d) => d.id)}
+              strategy={verticalListSortingStrategy}
+            >
               {documents.map((doc) => (
                 <SortableDocItem key={doc.id} doc={doc} onRemove={handleRemove} />
               ))}
@@ -221,49 +290,22 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
 
       {/* Footer */}
       <div className="border-t p-4 space-y-2 flex-shrink-0">
-        {/* Summary line — hidden when empty */}
-        {!isEmpty && (
-          <p className="text-xs text-muted-foreground text-center pb-1">
-            {completedCount} of {documents.length} ready
-          </p>
-        )}
-
-        {/* Add / Add More Documents */}
+        {/* Add Documents */}
         <Button variant="outline" className="w-full" onClick={onAddFiles}>
           <Plus className="h-4 w-4 mr-1.5" />
           {isEmpty ? "Add Documents" : "Add More Documents"}
         </Button>
 
-        {/* Action row: Edit + Get Signature (always visible, disabled when empty) */}
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            className="flex-1"
-            disabled={isEmpty || !allComplete}
-          >
-            <PenLine className="h-4 w-4 mr-1.5" /> Edit
-          </Button>
-          <Button
-            className="flex-1"
-            disabled={isEmpty || !allComplete}
-          >
-            <FileSignature className="h-4 w-4 mr-1.5" />
-            {isEmpty
-              ? "Get Signature"
-              : `Get Signature (${documents.length})`}
-          </Button>
-        </div>
+        {/* Primary: Edit */}
+        <Button className="w-full" disabled={isEmpty || !allComplete}>
+          <PenLine className="h-4 w-4 mr-1.5" />
+          {editLabel}
+        </Button>
 
-        {/* Continue button */}
-        <Button
-          variant="secondary"
-          className="w-full"
-          disabled={!allComplete}
-        >
-          <ArrowRight className="h-4 w-4 mr-1.5" />
-          {isEmpty
-            ? "Continue"
-            : `Continue with ${documents.length} Document${documents.length !== 1 ? "s" : ""}`}
+        {/* Secondary: Get Signature */}
+        <Button variant="outline" className="w-full" disabled={isEmpty || !allComplete}>
+          <FileSignature className="h-4 w-4 mr-1.5" />
+          Get Signature
         </Button>
       </div>
     </div>
