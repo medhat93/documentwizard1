@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import { UploadedDocument } from "@/types/document";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -28,6 +27,8 @@ import {
   FileText,
   Image,
   CheckCircle2,
+  PenLine,
+  FileSignature,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -83,17 +84,17 @@ function SortableDocItem({
   return (
     <Card ref={setNodeRef} style={style} className="p-3 group">
       <div className="flex items-center gap-3">
-        <div {...attributes} {...listeners} className="cursor-grab text-icon-muted">
+        <div {...attributes} {...listeners} className="cursor-grab text-muted-foreground/50">
           <GripVertical className="h-4 w-4" />
         </div>
 
         {doc.status === "uploading" ? (
-          <Skeleton className="h-10 w-10 rounded" />
+          <Skeleton className="h-10 w-10 rounded flex-shrink-0" />
         ) : (
           <motion.div
             initial={{ opacity: 0, scale: 0.5 }}
             animate={{ opacity: 1, scale: 1 }}
-            className={`h-10 w-10 rounded flex items-center justify-center ${fileStyle.bg}`}
+            className={`h-10 w-10 rounded flex items-center justify-center flex-shrink-0 ${fileStyle.bg}`}
           >
             <FileIcon className={`h-5 w-5 ${fileStyle.color}`} />
           </motion.div>
@@ -161,6 +162,7 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
+  const isEmpty = documents.length === 0;
   const completedCount = documents.filter((d) => d.status === "complete").length;
   const allComplete = documents.length > 0 && completedCount === documents.length;
 
@@ -184,7 +186,7 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
       {/* Header */}
       <div className="h-14 px-4 flex items-center justify-between border-b flex-shrink-0">
         <div className="flex items-center gap-2">
-          <span className="font-semibold">Documents</span>
+          <span className="font-semibold">Document Queue</span>
           {documents.length > 0 && (
             <Badge className="rounded-full h-5 min-w-[20px] flex items-center justify-center text-xs">
               {documents.length}
@@ -198,14 +200,13 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3 scrollbar-thin">
-        {documents.length === 0 ? (
+        {isEmpty ? (
           <div className="flex flex-col items-center justify-center h-full text-center">
-            <UploadCloud className="h-12 w-12 text-icon-muted" />
-            <p className="text-sm font-medium text-muted-foreground mt-3">No documents yet</p>
-            <p className="text-xs text-muted-foreground mt-1">Upload or drag files to get started</p>
-            <Button variant="outline" size="sm" className="mt-4" onClick={onAddFiles}>
-              <Upload className="h-3.5 w-3.5 mr-1.5" /> Upload Files
-            </Button>
+            <div className="border-2 border-dashed border-muted-foreground/20 rounded-xl p-8 flex flex-col items-center w-full">
+              <UploadCloud className="h-10 w-10 text-muted-foreground/40" />
+              <p className="text-sm font-medium text-muted-foreground mt-3">Add documents to get started</p>
+              <p className="text-xs text-muted-foreground mt-1">Upload files, use templates, or start with AI</p>
+            </div>
           </div>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -220,15 +221,49 @@ const DocumentQueuePanel = ({ documents, setDocuments, onClose, onAddFiles }: Do
 
       {/* Footer */}
       <div className="border-t p-4 space-y-2 flex-shrink-0">
+        {/* Summary line — hidden when empty */}
+        {!isEmpty && (
+          <p className="text-xs text-muted-foreground text-center pb-1">
+            {completedCount} of {documents.length} ready
+          </p>
+        )}
+
+        {/* Add / Add More Documents */}
         <Button variant="outline" className="w-full" onClick={onAddFiles}>
-          <Plus className="h-4 w-4 mr-1.5" /> Add More Documents
+          <Plus className="h-4 w-4 mr-1.5" />
+          {isEmpty ? "Add Documents" : "Add More Documents"}
         </Button>
+
+        {/* Action row: Edit + Get Signature (always visible, disabled when empty) */}
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            className="flex-1"
+            disabled={isEmpty || !allComplete}
+          >
+            <PenLine className="h-4 w-4 mr-1.5" /> Edit
+          </Button>
+          <Button
+            className="flex-1"
+            disabled={isEmpty || !allComplete}
+          >
+            <FileSignature className="h-4 w-4 mr-1.5" />
+            {isEmpty
+              ? "Get Signature"
+              : `Get Signature (${documents.length})`}
+          </Button>
+        </div>
+
+        {/* Continue button */}
         <Button
+          variant="secondary"
           className="w-full"
           disabled={!allComplete}
         >
           <ArrowRight className="h-4 w-4 mr-1.5" />
-          {documents.length > 0 ? `Continue with ${documents.length} Document${documents.length !== 1 ? "s" : ""}` : "Continue"}
+          {isEmpty
+            ? "Continue"
+            : `Continue with ${documents.length} Document${documents.length !== 1 ? "s" : ""}`}
         </Button>
       </div>
     </div>
