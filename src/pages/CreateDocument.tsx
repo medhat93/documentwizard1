@@ -10,16 +10,24 @@ import {
   ChevronRight,
   FolderOpen,
   FileText,
+  FilePlus,
   Sparkles,
   Loader2,
+  UploadCloud,
+  PenLine,
+  FileSignature,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Dialog,
   DialogContent,
@@ -31,16 +39,19 @@ import { toast } from "@/hooks/use-toast";
 import {
   libraryTemplates,
   userTemplates,
+  sharedTemplates,
   libraryCategories,
   myTemplateCategories,
+  quickFilterCategories,
   Template,
 } from "@/data/templates";
 import { UploadedDocument } from "@/types/document";
 import TemplateCard from "@/components/TemplateCard";
 import TemplatePreviewDialog from "@/components/TemplatePreviewDialog";
 import DocumentQueuePanel from "@/components/DocumentQueuePanel";
+import type { CreateDocumentMode } from "@/components/DocumentQueuePanel";
 import DragDropOverlay from "@/components/DragDropOverlay";
-import ScrollableCategoryFilter from "@/components/ScrollableCategoryFilter";
+import CategoryFilter from "@/components/CategoryFilter";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -66,8 +77,9 @@ function deriveAIDocName(prompt: string): string {
 // Quick Actions
 // ---------------------------------------------------------------------------
 
-const quickActions = [
+const fullQuickActions = [
   {
+    id: "upload",
     title: "Upload Document",
     description: "PDF, DOCX, PNG, JPG up to 50MB",
     icon: Upload,
@@ -76,23 +88,38 @@ const quickActions = [
     sub: "or drag & drop anywhere",
   },
   {
+    id: "blank",
+    title: "Start from Blank",
+    description: "Open empty document editor",
+    icon: FilePlus,
+    accent: "bg-slate-500/10 text-slate-600",
+  },
+  {
+    id: "ai",
     title: "Start with AI",
     description: "Describe your document and AI will draft it",
     icon: Sparkles,
     accent: "bg-gradient-to-br from-violet-500/10 to-blue-500/10 text-violet-600",
   },
   {
+    id: "drive",
     title: "Import from Drive",
     description: "Google Drive, OneDrive, Dropbox",
     icon: HardDrive,
     accent: "bg-orange-500/10 text-orange-600",
   },
   {
+    id: "library",
     title: "Browse Library",
     description: "Browse curated templates",
     icon: LayoutGrid,
     accent: "bg-violet-500/10 text-violet-600",
   },
+];
+
+const esignQuickActions = [
+  fullQuickActions[0], // Upload
+  fullQuickActions[3], // Import from Drive
 ];
 
 // ---------------------------------------------------------------------------
@@ -108,11 +135,15 @@ const recentTemplates: Template[] = [
   libraryTemplates[3],
 ];
 
+// All user + shared templates combined
+const allMyTemplates = [...userTemplates, ...sharedTemplates];
+
 // ---------------------------------------------------------------------------
 // Main Component
 // ---------------------------------------------------------------------------
 
 const CreateDocument = () => {
+  const [mode, setMode] = useState<CreateDocumentMode>("full");
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
@@ -123,6 +154,7 @@ const CreateDocument = () => {
   // My Templates tab state
   const [mySearchQuery, setMySearchQuery] = useState("");
   const [myCategory, setMyCategory] = useState("All");
+  const [mySubFilter, setMySubFilter] = useState("all");
 
   // Library tab state
   const [libSearchQuery, setLibSearchQuery] = useState("");
@@ -133,9 +165,18 @@ const CreateDocument = () => {
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
 
+  // eSign drop zone hover
+  const [esignDropHover, setEsignDropHover] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const templateSectionRef = useRef<HTMLDivElement>(null);
   const dragCounter = useRef(0);
+
+  const isEsign = mode === "esign";
+  const isEmpty = documents.length === 0;
+  const allComplete = documents.length > 0 && documents.every((d) => d.status === "complete");
+  const count = documents.length;
+  const editLabel = count === 0 ? "Edit" : count === 1 ? "Edit Document" : `Edit ${count} Documents`;
 
   // -------------------------------------------------------------------------
   // File upload helpers
@@ -198,13 +239,17 @@ const CreateDocument = () => {
   const handleDragLeave = (e: DragEvent) => {
     e.preventDefault();
     dragCounter.current--;
-    if (dragCounter.current === 0) setIsDragActive(false);
+    if (dragCounter.current === 0) {
+      setIsDragActive(false);
+      setEsignDropHover(false);
+    }
   };
   const handleDragOver = (e: DragEvent) => e.preventDefault();
   const handleDrop = (e: DragEvent) => {
     e.preventDefault();
     dragCounter.current = 0;
     setIsDragActive(false);
+    setEsignDropHover(false);
     if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
   };
 
@@ -212,10 +257,13 @@ const CreateDocument = () => {
   // Quick action handler
   // -------------------------------------------------------------------------
 
-  const handleQuickAction = (index: number) => {
-    if (index === 0) fileInputRef.current?.click();
-    if (index === 1) setAiDialogOpen(true);
-    if (index === 3) {
+  const handleQuickAction = (actionId: string) => {
+    if (actionId === "upload") fileInputRef.current?.click();
+    if (actionId === "blank") {
+      toast({ title: "Opening blank editor...", description: "Redirecting to the document editor." });
+    }
+    if (actionId === "ai") setAiDialogOpen(true);
+    if (actionId === "library") {
       templateSectionRef.current?.scrollIntoView({ behavior: "smooth" });
       setActiveTab("library");
     }
@@ -279,7 +327,12 @@ const CreateDocument = () => {
   // Filtered template lists
   // -------------------------------------------------------------------------
 
-  const filteredMyTemplates = userTemplates.filter((t) => {
+  const myTemplateSource =
+    mySubFilter === "created" ? userTemplates
+    : mySubFilter === "shared" ? sharedTemplates
+    : allMyTemplates;
+
+  const filteredMyTemplates = myTemplateSource.filter((t) => {
     const matchCat = myCategory === "All" || t.category === myCategory;
     const matchSearch =
       mySearchQuery === "" ||
@@ -306,6 +359,8 @@ const CreateDocument = () => {
   // Render
   // -------------------------------------------------------------------------
 
+  const actions = isEsign ? esignQuickActions : fullQuickActions;
+
   return (
     <div
       className="h-screen flex flex-col"
@@ -316,25 +371,75 @@ const CreateDocument = () => {
     >
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header className="h-16 border-b bg-background flex items-center justify-between px-6 flex-shrink-0">
-        <nav className="flex items-center gap-1.5 text-sm">
-          <span className="text-muted-foreground">Documents</span>
-          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-          <span className="font-medium">Create New</span>
-        </nav>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setIsPanelOpen(!isPanelOpen)}
-          className="relative"
-        >
-          <FileStack className="h-4 w-4 mr-1.5" />
-          Document Queue
-          {documents.length > 0 && (
-            <Badge className="rounded-full h-5 min-w-[20px] flex items-center justify-center text-xs ml-2">
-              {documents.length}
-            </Badge>
+        <div className="flex items-center gap-4">
+          <nav className="flex items-center gap-1.5 text-sm">
+            <span className="text-muted-foreground">Documents</span>
+            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            <span className="font-medium">{isEsign ? "Send for Signature" : "Create New"}</span>
+          </nav>
+
+          {/* Dev toggle */}
+          <div className="flex items-center gap-2 ml-4 border rounded-full px-3 py-1 bg-muted/50">
+            <Label htmlFor="mode-toggle" className="text-[10px] text-muted-foreground font-mono cursor-pointer">eSign Mode</Label>
+            <Switch
+              id="mode-toggle"
+              checked={isEsign}
+              onCheckedChange={(checked) => setMode(checked ? "esign" : "full")}
+              className="scale-75"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Action buttons in header */}
+          {isEsign ? (
+            <Button
+              variant="default"
+              size="sm"
+              disabled={isEmpty || !allComplete}
+              className={isEmpty || !allComplete ? "opacity-50" : ""}
+            >
+              <Send className="h-4 w-4 mr-1.5" />
+              Send for Signature
+            </Button>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isEmpty || !allComplete}
+                className={isEmpty || !allComplete ? "opacity-50" : ""}
+              >
+                <FileSignature className="h-4 w-4 mr-1.5" />
+                Get Signature
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                disabled={isEmpty || !allComplete}
+                className={isEmpty || !allComplete ? "opacity-50" : ""}
+              >
+                <PenLine className="h-4 w-4 mr-1.5" />
+                {editLabel}
+              </Button>
+            </>
           )}
-        </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setIsPanelOpen(!isPanelOpen)}
+            className="relative"
+          >
+            <FileStack className="h-4 w-4 mr-1.5" />
+            Document Queue
+            {count > 0 && (
+              <Badge className="rounded-full h-5 min-w-[20px] flex items-center justify-center text-xs ml-2">
+                {count}
+              </Badge>
+            )}
+          </Button>
+        </div>
       </header>
 
       {/* ── Main body ──────────────────────────────────────────────────────── */}
@@ -345,14 +450,18 @@ const CreateDocument = () => {
 
             {/* Quick Actions ───────────────────────────────────────────────── */}
             <section>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                {quickActions.map((action, i) => (
+              <div className={`grid gap-4 ${
+                isEsign
+                  ? "grid-cols-2 max-w-lg mx-auto"
+                  : "grid-cols-2 md:grid-cols-3 lg:grid-cols-5"
+              }`}>
+                {actions.map((action) => (
                   <Card
-                    key={action.title}
+                    key={action.id}
                     className={`p-5 cursor-pointer hover:shadow-md transition-shadow ${
                       action.highlight ? "ring-1 ring-primary/20" : ""
                     }`}
-                    onClick={() => handleQuickAction(i)}
+                    onClick={() => handleQuickAction(action.id)}
                   >
                     <div className={`rounded-full p-3 w-fit ${action.accent}`}>
                       <action.icon className="h-5 w-5" />
@@ -367,149 +476,210 @@ const CreateDocument = () => {
               </div>
             </section>
 
-            {/* Recent Templates ────────────────────────────────────────────── */}
-            <section className="mt-10">
-              <div className="flex justify-between items-center">
-                <h3 className="text-lg font-semibold">Recent Templates</h3>
-                <Button
-                  variant="link"
-                  className="text-sm"
-                  onClick={() =>
-                    templateSectionRef.current?.scrollIntoView({ behavior: "smooth" })
-                  }
+            {/* eSign mode: large drop zone ─────────────────────────────────── */}
+            {isEsign && (
+              <section className="mt-10">
+                <div
+                  className={`border-2 border-dashed rounded-2xl min-h-[300px] flex flex-col items-center justify-center transition-colors ${
+                    esignDropHover
+                      ? "border-primary bg-primary/5"
+                      : "border-muted-foreground/20"
+                  }`}
+                  onDragEnter={(e) => { e.preventDefault(); setEsignDropHover(true); }}
+                  onDragLeave={(e) => { e.preventDefault(); setEsignDropHover(false); }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setEsignDropHover(false);
+                    if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
+                  }}
                 >
-                  View All <ArrowRight className="h-3.5 w-3.5 ml-1" />
-                </Button>
-              </div>
-              <ScrollArea className="mt-4 w-full">
-                <div className="flex gap-4 pb-4">
-                  {recentTemplates.map((template) => (
-                    <div key={template.id} className="w-[220px] flex-shrink-0">
-                      <TemplateCard
-                        template={template}
-                        showSourceBadge
-                        onPreview={openPreview}
-                        onUse={handleUseTemplate}
-                      />
-                    </div>
-                  ))}
+                  <UploadCloud className={`h-14 w-14 ${esignDropHover ? "text-primary" : "text-muted-foreground/40"} transition-colors`} />
+                  <p className="text-lg font-medium text-muted-foreground mt-4">
+                    Drag and drop your documents here
+                  </p>
+                  <p className="text-sm text-muted-foreground my-2">or</p>
+                  <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
+                    Browse Files
+                  </Button>
+                  <p className="text-xs text-muted-foreground mt-3">
+                    PDF, DOCX, DOC, PNG, JPG — up to 50MB
+                  </p>
                 </div>
-                <ScrollBar orientation="horizontal" />
-              </ScrollArea>
-            </section>
+              </section>
+            )}
 
-            {/* Tabbed Template Section ─────────────────────────────────────── */}
-            <section className="mt-10" ref={templateSectionRef}>
-              <Tabs value={activeTab} onValueChange={setActiveTab}>
-                <TabsList className="bg-transparent border-b w-full justify-start rounded-none h-auto p-0 gap-0">
-                  <TabsTrigger
-                    value="my-templates"
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none text-sm"
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    My Templates
-                    <span className="text-muted-foreground">({userTemplates.length})</span>
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="library"
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none text-sm"
-                  >
-                    <LayoutGrid className="h-4 w-4" />
-                    Template Library
-                    <Sparkles className="h-3 w-3 text-amber-500" />
-                  </TabsTrigger>
-                </TabsList>
-
-                {/* My Templates ──────────────────────────────────────────── */}
-                <TabsContent value="my-templates" className="mt-4">
-                  <div className="relative max-w-md">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      placeholder="Search my templates..."
-                      className="pl-10"
-                      value={mySearchQuery}
-                      onChange={(e) => setMySearchQuery(e.target.value)}
-                    />
+            {/* Full mode: templates ────────────────────────────────────────── */}
+            {!isEsign && (
+              <>
+                {/* Recent Templates */}
+                <section className="mt-10">
+                  <div className="flex justify-between items-center">
+                    <h3 className="text-lg font-semibold">Recent Templates</h3>
+                    <Button
+                      variant="link"
+                      className="text-sm"
+                      onClick={() =>
+                        templateSectionRef.current?.scrollIntoView({ behavior: "smooth" })
+                      }
+                    >
+                      View All <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                    </Button>
                   </div>
-                  <div className="mt-3">
-                    <ScrollableCategoryFilter
-                      categories={myTemplateCategories}
-                      value={myCategory}
-                      onChange={setMyCategory}
-                    />
-                  </div>
-
-                  {filteredMyTemplates.length > 0 ? (
-                    <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {filteredMyTemplates.map((template) => (
-                        <TemplateCard
-                          key={template.id}
-                          template={template}
-                          tall
-                          onPreview={openPreview}
-                          onUse={handleUseTemplate}
-                        />
+                  <ScrollArea className="mt-4 w-full">
+                    <div className="flex gap-4 pb-4">
+                      {recentTemplates.map((template) => (
+                        <div key={template.id} className="w-[220px] flex-shrink-0">
+                          <TemplateCard
+                            template={template}
+                            showSourceBadge
+                            onPreview={openPreview}
+                            onUse={handleUseTemplate}
+                          />
+                        </div>
                       ))}
                     </div>
-                  ) : (
-                    <div className="mt-16 flex flex-col items-center text-center">
-                      <FileText className="h-12 w-12 text-muted-foreground/30" />
-                      <p className="text-sm font-medium text-muted-foreground mt-4">
-                        No templates yet
-                      </p>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Save a document as a template to reuse it later
-                      </p>
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="mt-3"
-                        onClick={() => setActiveTab("library")}
+                    <ScrollBar orientation="horizontal" />
+                  </ScrollArea>
+                </section>
+
+                {/* Tabbed Template Section */}
+                <section className="mt-10" ref={templateSectionRef}>
+                  <Tabs value={activeTab} onValueChange={setActiveTab}>
+                    <TabsList className="bg-transparent border-b w-full justify-start rounded-none h-auto p-0 gap-0">
+                      <TabsTrigger
+                        value="my-templates"
+                        className="flex items-center gap-1.5 px-4 py-2.5 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none text-sm"
                       >
-                        Browse Template Library <ArrowRight className="h-3.5 w-3.5 ml-1" />
-                      </Button>
-                    </div>
-                  )}
-                </TabsContent>
+                        <FolderOpen className="h-4 w-4" />
+                        My Templates
+                        <span className="text-muted-foreground">({allMyTemplates.length})</span>
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="library"
+                        className="flex items-center gap-1.5 px-4 py-2.5 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none text-sm"
+                      >
+                        <LayoutGrid className="h-4 w-4" />
+                        Template Library
+                        <Sparkles className="h-3 w-3 text-amber-500" />
+                      </TabsTrigger>
+                    </TabsList>
 
-                {/* Template Library ──────────────────────────────────────── */}
-                <TabsContent value="library" className="mt-4">
-                  <div className="relative max-w-md">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      placeholder="Search template library..."
-                      className="pl-10"
-                      value={libSearchQuery}
-                      onChange={(e) => setLibSearchQuery(e.target.value)}
-                    />
-                  </div>
-                  <div className="mt-3">
-                    <ScrollableCategoryFilter
-                      categories={libraryCategories}
-                      value={libCategory}
-                      onChange={setLibCategory}
-                    />
-                  </div>
-
-                  <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {filteredLibTemplates.map((template) => (
-                      <TemplateCard
-                        key={template.id}
-                        template={template}
-                        tall
-                        onPreview={openPreview}
-                        onUse={handleUseTemplate}
-                      />
-                    ))}
-                    {filteredLibTemplates.length === 0 && (
-                      <div className="col-span-full py-16 text-center">
-                        <p className="text-muted-foreground">No templates found</p>
+                    {/* My Templates ──────────────────────────────────────────── */}
+                    <TabsContent value="my-templates" className="mt-4">
+                      {/* Sub-filters */}
+                      <div className="mb-4">
+                        <ToggleGroup
+                          type="single"
+                          value={mySubFilter}
+                          onValueChange={(v) => v && setMySubFilter(v)}
+                          className="justify-start gap-0"
+                        >
+                          <ToggleGroupItem value="all" className="text-xs px-3 py-1 h-7 rounded-none border-b-2 border-transparent data-[state=on]:border-primary data-[state=on]:bg-transparent">
+                            All
+                          </ToggleGroupItem>
+                          <ToggleGroupItem value="created" className="text-xs px-3 py-1 h-7 rounded-none border-b-2 border-transparent data-[state=on]:border-primary data-[state=on]:bg-transparent">
+                            Created by Me
+                          </ToggleGroupItem>
+                          <ToggleGroupItem value="shared" className="text-xs px-3 py-1 h-7 rounded-none border-b-2 border-transparent data-[state=on]:border-primary data-[state=on]:bg-transparent">
+                            Shared with Me ({sharedTemplates.length})
+                          </ToggleGroupItem>
+                        </ToggleGroup>
                       </div>
-                    )}
-                  </div>
-                </TabsContent>
-              </Tabs>
-            </section>
+
+                      <div className="relative max-w-md">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          placeholder="Search my templates..."
+                          className="pl-10"
+                          value={mySearchQuery}
+                          onChange={(e) => setMySearchQuery(e.target.value)}
+                        />
+                      </div>
+                      <div className="mt-3">
+                        <CategoryFilter
+                          categories={myTemplateCategories}
+                          quickCategories={myTemplateCategories.slice(0, 4)}
+                          value={myCategory}
+                          onChange={setMyCategory}
+                        />
+                      </div>
+
+                      {filteredMyTemplates.length > 0 ? (
+                        <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {filteredMyTemplates.map((template) => (
+                            <TemplateCard
+                              key={template.id}
+                              template={template}
+                              tall
+                              onPreview={openPreview}
+                              onUse={handleUseTemplate}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="mt-16 flex flex-col items-center text-center">
+                          <FileText className="h-12 w-12 text-muted-foreground/30" />
+                          <p className="text-sm font-medium text-muted-foreground mt-4">
+                            No templates yet
+                          </p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Save a document as a template to reuse it later
+                          </p>
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="mt-3"
+                            onClick={() => setActiveTab("library")}
+                          >
+                            Browse Template Library <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                          </Button>
+                        </div>
+                      )}
+                    </TabsContent>
+
+                    {/* Template Library ──────────────────────────────────────── */}
+                    <TabsContent value="library" className="mt-4">
+                      <div className="relative max-w-md">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          placeholder="Search template library..."
+                          className="pl-10"
+                          value={libSearchQuery}
+                          onChange={(e) => setLibSearchQuery(e.target.value)}
+                        />
+                      </div>
+                      <div className="mt-3">
+                        <CategoryFilter
+                          categories={libraryCategories}
+                          quickCategories={quickFilterCategories}
+                          value={libCategory}
+                          onChange={setLibCategory}
+                        />
+                      </div>
+
+                      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {filteredLibTemplates.map((template) => (
+                          <TemplateCard
+                            key={template.id}
+                            template={template}
+                            tall
+                            onPreview={openPreview}
+                            onUse={handleUseTemplate}
+                          />
+                        ))}
+                        {filteredLibTemplates.length === 0 && (
+                          <div className="col-span-full py-16 text-center">
+                            <p className="text-muted-foreground">No templates found</p>
+                          </div>
+                        )}
+                      </div>
+                    </TabsContent>
+                  </Tabs>
+                </section>
+              </>
+            )}
           </div>
         </main>
 
@@ -527,6 +697,7 @@ const CreateDocument = () => {
                 setDocuments={setDocuments}
                 onClose={() => setIsPanelOpen(false)}
                 onAddFiles={() => fileInputRef.current?.click()}
+                mode={mode}
               />
             </motion.div>
           )}
@@ -584,7 +755,6 @@ const CreateDocument = () => {
               disabled={aiGenerating}
             />
 
-            {/* Suggestion chips */}
             <div className="flex flex-wrap gap-2">
               {AI_SUGGESTIONS.map((s) => (
                 <Button

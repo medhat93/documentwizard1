@@ -25,8 +25,6 @@ import {
   FileText,
   Image,
   CheckCircle2,
-  PenLine,
-  FileSignature,
   Sparkles,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -48,11 +46,14 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
+export type CreateDocumentMode = "full" | "esign";
+
 interface DocumentQueuePanelProps {
   documents: UploadedDocument[];
   setDocuments: React.Dispatch<React.SetStateAction<UploadedDocument[]>>;
   onClose: () => void;
   onAddFiles: () => void;
+  mode?: CreateDocumentMode;
 }
 
 function getFileIcon(type: string) {
@@ -69,7 +70,6 @@ function formatSize(bytes: number) {
 }
 
 function QueueItemThumbnail({ doc }: { doc: UploadedDocument }) {
-  // Template item: gradient or muted thumbnail
   if (doc.isTemplate) {
     if (doc.isUserTemplate || !doc.gradient) {
       return (
@@ -85,7 +85,6 @@ function QueueItemThumbnail({ doc }: { doc: UploadedDocument }) {
     );
   }
 
-  // AI item
   if (doc.isAI) {
     return (
       <div className="h-10 w-10 rounded flex-shrink-0 bg-gradient-to-br from-violet-500 to-blue-500 flex items-center justify-center">
@@ -94,12 +93,10 @@ function QueueItemThumbnail({ doc }: { doc: UploadedDocument }) {
     );
   }
 
-  // Uploading: skeleton
   if (doc.status === "uploading") {
     return <Skeleton className="h-10 w-10 rounded flex-shrink-0" />;
   }
 
-  // Uploaded file
   const fileStyle = getFileIcon(doc.type);
   const FileIcon = fileStyle.icon;
   return (
@@ -205,6 +202,7 @@ const DocumentQueuePanel = ({
   setDocuments,
   onClose,
   onAddFiles,
+  mode = "full",
 }: DocumentQueuePanelProps) => {
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -212,9 +210,7 @@ const DocumentQueuePanel = ({
   );
 
   const isEmpty = documents.length === 0;
-  const allComplete =
-    documents.length > 0 &&
-    documents.every((d) => d.status === "complete");
+  const totalPages = documents.reduce((sum, d) => sum + (d.pageCount ?? 0), 0);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -231,23 +227,15 @@ const DocumentQueuePanel = ({
     setDocuments((prev) => prev.filter((d) => d.id !== id));
   }
 
-  const count = documents.length;
-  const editLabel =
-    count === 0
-      ? "Edit"
-      : count === 1
-      ? "Edit Document"
-      : `Edit ${count} Documents`;
-
   return (
     <div className="w-[400px] h-[calc(100vh-4rem)] flex flex-col border-l bg-background">
       {/* Header */}
       <div className="h-14 px-4 flex items-center justify-between border-b flex-shrink-0">
         <div className="flex items-center gap-2">
           <span className="font-semibold">Document Queue</span>
-          {count > 0 && (
+          {documents.length > 0 && (
             <Badge className="rounded-full h-5 min-w-[20px] flex items-center justify-center text-xs">
-              {count}
+              {documents.length}
             </Badge>
           )}
         </div>
@@ -290,22 +278,17 @@ const DocumentQueuePanel = ({
 
       {/* Footer */}
       <div className="border-t p-4 space-y-2 flex-shrink-0">
+        {/* Summary line */}
+        {!isEmpty && (
+          <p className="text-xs text-muted-foreground text-center">
+            {documents.length} document{documents.length !== 1 ? "s" : ""} · {totalPages} pages total
+          </p>
+        )}
+
         {/* Add Documents */}
-        <Button variant="outline" className="w-full" onClick={onAddFiles}>
+        <Button variant="ghost" className="w-full" onClick={onAddFiles}>
           <Plus className="h-4 w-4 mr-1.5" />
           {isEmpty ? "Add Documents" : "Add More Documents"}
-        </Button>
-
-        {/* Primary: Edit */}
-        <Button className="w-full" disabled={isEmpty || !allComplete}>
-          <PenLine className="h-4 w-4 mr-1.5" />
-          {editLabel}
-        </Button>
-
-        {/* Secondary: Get Signature */}
-        <Button variant="outline" className="w-full" disabled={isEmpty || !allComplete}>
-          <FileSignature className="h-4 w-4 mr-1.5" />
-          Get Signature
         </Button>
       </div>
     </div>
