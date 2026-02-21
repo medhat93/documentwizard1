@@ -2,7 +2,8 @@ import { Template, categoryBadgeMap } from "@/data/templates";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Eye, Plus, LayoutGrid, User } from "lucide-react";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Eye, Plus, LayoutGrid, User, Share2 } from "lucide-react";
 
 interface TemplateCardProps {
   template: Template;
@@ -42,6 +43,11 @@ const TemplateCard = ({ template, onPreview, onUse, tall, showSourceBadge }: Tem
           <User className="h-3 w-3 text-muted-foreground" />
         </div>
       )}
+      {template.isShared && (
+        <div className="absolute top-2 left-2 h-5 w-5 rounded-full bg-background border flex items-center justify-center">
+          <Share2 className="h-3 w-3 text-muted-foreground" />
+        </div>
+      )}
       <div className="absolute inset-0 bg-black/40 rounded-t-lg flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
         <Button variant="secondary" size="sm" onClick={() => onUse(template)}>
           Use Template
@@ -56,7 +62,6 @@ const TemplateCard = ({ template, onPreview, onUse, tall, showSourceBadge }: Tem
           <LayoutGrid className="h-3 w-3 text-white" />
         </div>
       )}
-      {/* Platform badge */}
       {!showSourceBadge && (
         <div className="absolute top-2 right-2 text-[10px] text-white/60 bg-black/20 rounded px-1.5 py-0.5">
           Signit
@@ -78,7 +83,15 @@ const TemplateCard = ({ template, onPreview, onUse, tall, showSourceBadge }: Tem
         {tall && (
           <>
             <p className="text-sm text-muted-foreground line-clamp-2 mt-1">{template.description}</p>
-            {template.subtitle && (
+            {template.isShared && template.sharedBy && (
+              <div className="flex items-center gap-1.5 mt-1">
+                <Avatar className="h-4 w-4">
+                  <AvatarFallback className="text-[8px] bg-muted">{template.sharedByInitials}</AvatarFallback>
+                </Avatar>
+                <p className="text-xs text-muted-foreground">Shared by {template.sharedBy}</p>
+              </div>
+            )}
+            {!template.isShared && template.subtitle && (
               <p className="text-xs text-muted-foreground/70 mt-0.5">{template.subtitle}</p>
             )}
           </>
